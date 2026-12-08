@@ -1,6 +1,8 @@
-*.xlsx
-*.csv
+data/
 *.duckdb
-*.duckdb.wal
+*.csv
+*.xlsx
 __pycache__/
+.venv/
 .env
+logs/
