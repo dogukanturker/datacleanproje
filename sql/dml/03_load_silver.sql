@@ -15,12 +15,24 @@ SELECT *,
   END AS reason
 FROM bronze.raw_orders;
 
+CREATE TEMP TABLE tmp_final ON COMMIT DROP AS
+SELECT invoice_no, stock_code, description, quantity, invoice_date, unit_price,
+       customer_id, country, source_file, batch_id,
+       COALESCE(
+           reason,
+           CASE WHEN ROW_NUMBER() OVER (
+                    PARTITION BY invoice_no, stock_code, quantity, invoice_date, unit_price, customer_id
+                    ORDER BY ingested_at) > 1
+                THEN 'DUPLICATE_ROW' END
+       ) AS reason
+FROM tmp_checked;
+
 INSERT INTO quarantine.orders_rejected
   (invoice_no, stock_code, description, quantity, invoice_date, unit_price,
    customer_id, country, rejection_reason, source_file, batch_id)
 SELECT invoice_no, stock_code, description, quantity, invoice_date, unit_price,
        customer_id, country, reason, source_file, batch_id
-FROM tmp_checked
+FROM tmp_final
 WHERE reason IS NOT NULL;
 
 INSERT INTO silver.orders_clean
@@ -31,7 +43,7 @@ SELECT invoice_no, stock_code, TRIM(description), quantity::int,
        CASE WHEN NULLIF(TRIM(customer_id), '') IS NULL THEN NULL
             ELSE encode(sha256(convert_to(TRIM(customer_id) || :'salt', 'UTF8')), 'hex') END,
        TRIM(country), invoice_no LIKE 'C%', source_file, batch_id
-FROM tmp_checked
+FROM tmp_final
 WHERE reason IS NULL;
 
 SELECT (SELECT COUNT(*) FROM bronze.raw_orders)      AS bronze,
